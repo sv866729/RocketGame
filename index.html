@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Orbit Yard</title>
+<meta name="description" content="Build rockets, reach orbit and land on other worlds. Free, offline, everything unlocked.">
+<meta name="theme-color" content="#0d1830">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Orbit Yard">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<section id="home" class="screen">
+  <canvas id="home-art" aria-hidden="true"></canvas>
+  <div class="menu">
+    <h1>Orbit <br>Yard</h1>
+    <aside id="install" hidden>
+      <p id="install-text"></p>
+      <button id="install-go" type="button" class="hot" hidden>Install</button>
+      <button id="install-close" type="button" class="plain" aria-label="Dismiss">✕</button>
+    </aside>
+    <button id="go-resume" type="button" class="hot" hidden>Resume flight</button>
+    <button id="go-build" type="button" class="hot">Build a rocket</button>
+    <button id="go-rockets" type="button">My rockets</button>
+    <div class="pair"><button id="go-log" type="button">Logbook</button><button id="go-settings" type="button">Settings</button></div>
+    <button id="go-help" type="button">How to play</button>
+  </div>
+</section>
+
+<section id="build" class="screen" hidden>
+  <canvas id="yard" aria-label="Building area"></canvas>
+  <header class="bar">
+    <button id="b-home" type="button" aria-label="Back to menu">‹</button>
+    <button id="b-name" type="button" class="grow"></button>
+    <button id="b-launch" type="button" class="hot">Launch</button>
+  </header>
+  <button id="b-stats" type="button" aria-label="Rocket details"></button>
+  <div class="tools">
+    <button id="b-undo" type="button" aria-label="Undo">↶</button>
+    <button id="b-mirror" type="button" aria-pressed="true" aria-label="Mirror left and right">⇋</button>
+    <button id="b-fit" type="button" aria-label="Show whole rocket">⤢</button>
+  </div>
+  <div id="inspect" hidden></div>
+  <footer id="palette">
+    <nav id="cats" aria-label="Part types"></nav>
+    <div id="shelf"></div>
+    <div id="bin" hidden>Drop here to remove</div>
+  </footer>
+</section>
+
+<section id="fly" class="screen" hidden>
+  <canvas id="sky" aria-label="Flight view"></canvas>
+  <header class="bar">
+    <button id="f-menu" type="button" aria-label="Flight menu">☰</button>
+    <div id="f-warp" class="grow"><button id="f-slow" type="button" aria-label="Slower time">◀</button><output id="f-rate">1×</output><button id="f-fast" type="button" aria-label="Faster time">▶</button></div>
+    <button id="f-map" type="button" aria-pressed="false">Map</button>
+  </header>
+  <dl id="f-read"></dl>
+  <div id="f-plan" hidden></div>
+  <div id="f-tip" hidden></div>
+  <div id="f-hold" role="group" aria-label="Autopilot"></div>
+  <div id="f-extra"></div>
+  <div id="f-turn"><button id="f-left" type="button" aria-label="Turn left">⟲</button><button id="f-right" type="button" aria-label="Turn right">⟳</button></div>
+  <button id="f-stage" type="button" class="hot"><b>Stage</b><span></span></button>
+  <div id="f-thr">
+    <button id="f-full" type="button">Max</button>
+    <div id="f-slide" role="slider" tabindex="0" aria-label="Throttle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i><span>0%</span></div>
+    <button id="f-cut" type="button">Off</button>
+  </div>
+</section>
+
+<div id="toast" role="status"></div>
+<dialog id="sheet"></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
