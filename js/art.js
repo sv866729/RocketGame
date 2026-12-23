@@ -1,6 +1,7 @@
 // The look of every part, flame and puff of smoke. Parts are painted once in detail, then reused as pictures.
 import { hash } from './bodies.js';
 import { PARTS, sleeve } from './parts.js';
+import { gear } from './gear.js';
 
 const { min, max, sin, cos, ceil, hypot, PI } = Math, TAU = PI * 2;
 const box = (g, x, y, w, h, fill) => { g.fillStyle = fill; g.fillRect(x, y, w, h); };
@@ -156,9 +157,11 @@ ART.sleeve = (g, { w, h, bw, tw }) => {
   g.restore();
 };
 ART.srb2 = ART.srb;
+Object.assign(ART, gear({ box, poly, line, fade, seam, rivets, ribs, wear, words, motor, STEEL, SPACE }));
+ART.bigsolar = ART.solar;
 
 /* ---- Painting once, reusing after ---- */
-const pictures = new Map(), PAD = 0.3, FLAT = { fin: 0.35, leg: 0, strut: 0.5, sidesep: 0.4, sidechute: 0.6 };
+const pictures = new Map(), PAD = 0.3, FLAT = { fin: 0.35, leg: 0, strut: 0.5, sidesep: 0.4, sidechute: 0.6, dish: 0.3, whip: 0, sensor: 0.3, wheel: 0, bigwheel: 0, mast: 0.35, arm: 0.2, rover: 0.4, cab: 0.55, rtg: 0.7, nudge: 0.6, shell: 0 };
 function picture(p, res, tint = '') {
   const key = `${p.type}|${p.w}|${p.h}|${p.tw ?? ''}|${p.bw ?? ''}|${res}|${tint}`;
   let c = pictures.get(key);
@@ -172,12 +175,13 @@ function picture(p, res, tint = '') {
     ART[p.type](g, p);
     // Sunlight from the left, dark far side, and a little light bounced back along the right edge
     g.globalCompositeOperation = 'source-atop';
-    const k = FLAT[p.type] ?? 1, twin = p.type === 'inferno' ? 2 : 1;
+    const k = FLAT[p.type] ?? 1, twin = PARTS[p.type]?.bells || 1;
     for (let i = 0; i < twin; i++) {
       const w = p.w / twin, f = g.createLinearGradient(i * w, 0, (i + 1) * w, 0);
       for (const [at, tone, a] of [[0, 0, 0.5], [0.09, 0, 0.2], [0.2, 255, 0.1], [0.3, 255, 0.42], [0.4, 255, 0.1], [0.52, 0, 0.06], [0.74, 0, 0.36], [0.92, 0, 0.66], [1, 0, 0.5]]) f.addColorStop(at, `rgba(${tone},${tone},${tone ? tone : 12},${a * k})`);
-      g.fillStyle = f; g.fillRect(i * w - (i ? 0 : PAD), -PAD, w + PAD, p.h + PAD * 2);
+      g.fillStyle = f; g.fillRect(i * w - (i ? 0 : PAD), -PAD, w + (i && i < twin - 1 ? 0 : PAD), p.h + PAD * 2);
     }
+    if (p.type === 'shell') { const f = g.createLinearGradient(0, 0, p.w, 0); f.addColorStop(0, 'rgba(0,0,12,0)'); f.addColorStop(1, 'rgba(0,0,12,.6)'); g.fillStyle = f; g.fillRect(0, -PAD, p.w + PAD, p.h + PAD * 2); }
   }
   pictures.set(key, c);
   return c;
@@ -186,7 +190,8 @@ export function drawPart(g, p) {
   g.save();
   g.translate(p.x + (p.flip ? p.w : 0), p.y);
   if (p.flip) g.scale(-1, 1);
-  if (p.type === 'leg') ART.leg(g, p); else {
+  if (p.spin) { g.translate(p.w / 2, p.h / 2); g.rotate(p.spin); g.translate(-p.w / 2, -p.h / 2); }
+  if (p.type === 'leg' || PARTS[p.type]?.fold) ART[p.type](g, p); else {
     const m = g.getTransform(), size = hypot(m.a, m.b), most = max(8, min(64, 2000 / max(p.w, p.h)));
     let res = 8; while (res < size * 0.9 && res < most) res *= 2;
     res = min(res, most);
@@ -201,13 +206,14 @@ export function drawPart(g, p) {
 /** Draws a sleeve on its separator. */
 export function drawSleeve(g, p, s) { if (s) drawPart(g, { ...s, x: p.x + s.x, y: p.y + s.y, heat: p.heat, char: p.char }); }
 /** A whole rocket, for menus. */
-export function drawRocket(g, parts) { for (const p of parts) drawPart(g, p); for (const p of parts) drawSleeve(g, p, sleeve(p, parts)); }
+export function drawRocket(g, parts) { for (const p of parts) if (!PARTS[p.type].shroud) drawPart(g, p); for (const p of parts) drawSleeve(g, p, sleeve(p, parts)); for (const p of parts) if (PARTS[p.type].shroud) drawPart(g, p); }
 
 /** Exhaust. Thick air squeezes it into a bright column with shock diamonds; in space it spreads wide and faint. */
 export function flame(g, p, power, thin, time) {
-  const P = PARTS[p.type], two = p.type === 'inferno', w = (two ? p.w / 2 : p.w) * (P.solid ? 0.74 : 0.9), space = P.sea < 150, shake = 1 + 0.05 * sin(time * 71 + p.x) + 0.04 * sin(time * 113);
+  const P = PARTS[p.type], n = P.bells || 1, w = p.w / n * (P.solid ? 0.74 : 0.9), space = P.sea < 150, shake = 1 + 0.05 * sin(time * 71 + p.x) + 0.04 * sin(time * 113);
   g.save(); if (thin > 0.6) g.globalCompositeOperation = 'lighter'; // adding light only looks right against a dark sky
-  for (const cx of two ? [p.w / 4, p.w * 0.75] : [p.w / 2]) {
+  for (let bell = 0; bell < n; bell++) {
+    const cx = p.w * (bell + 0.5) / n;
     g.save(); g.translate(p.x + cx, p.y + 0.06);
     const len = (w * (P.solid ? 4.6 : 3.9) + 2) * (0.35 + 0.65 * power) * shake * (1 + thin * 0.7);
     const plume = (k, l, spread, stops) => { // a soft-edged tongue, built from layers

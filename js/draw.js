@@ -3,7 +3,7 @@ import { BODIES, bodyAt, terrain, isWater, density, hash } from './bodies.js';
 import { PARTS, CELL } from './parts.js';
 import { atAnomaly, anomalyAt, at, predict } from './orbit.js';
 import { drawPart, drawSleeve, flame } from './art.js';
-import { pathOf, nodeState } from './sim.js';
+import { pathOf, nodeState, spotOf } from './sim.js';
 import { afterBurn } from './plan.js';
 
 const TAU = Math.PI * 2, { sin, cos, min, max, abs, hypot, atan2, PI, sqrt, floor } = Math;
@@ -26,11 +26,13 @@ export function drawShip(g, v, { thr = 0, thin = 0, time = 0, up = 0, wind = 0 }
   }
   for (const p of v.parts) {
     if (p.heat > 600) p.char = max(p.char || 0, min(0.55, (p.heat - 600) / 1500)); // scorching stays
-    drawPart(g, p);
+    if (PARTS[p.type].wheel) { drawPart(g, { ...p, spin: -(v.roll || 0) / (p.w * CELL / 2) }); continue; }
+    if (!PARTS[p.type].shroud) drawPart(g, p);
   }
   for (const p of v.parts) drawSleeve(g, p, p.sleeve);
+  for (const p of v.parts) if (PARTS[p.type].shroud) drawPart(g, p);
   g.restore();
-  for (const p of v.parts) if (p.chute === 2) canopy(g, v, p, up, wind, time);
+  for (const p of v.parts) if (p.chute === 2 && !v.landed && !(v.still > 0.2)) canopy(g, v, p, up, wind, time);
 }
 function canopy(g, v, p, up, wind, time) {
   const c = cos(v.ang), s = sin(v.ang), dx = (p.x + p.w / 2) * CELL - v.cx, dy = (p.y + p.h / 2) * CELL - v.cy;
@@ -51,6 +53,30 @@ function canopy(g, v, p, up, wind, time) {
   g.restore();
 }
 
+/** Smooth random hills: -1 to 1. */
+const wave = (x, s) => { const i = floor(x), u = x - i, k = u * u * (3 - 2 * u); return (hash(i, s) + (hash(i + 1, s) - hash(i, s)) * k) * 2 - 1; };
+/** Far-off hills that slide past slowly, and the world a moon goes round hanging in its sky. */
+function backdrop(g, W, H, b, th, high, z, cy, air) {
+  if (b.gas) return;
+  if (b.parent !== 'Sun') {
+    const p = BODIES[b.parent], R = 15 + 26 * min(1.6, p.R / b.a * 12), x = W * 0.3, y = H * 0.3;
+    g.globalAlpha = 1 - 0.65 * min(1, air);
+    if (p.ring) { g.strokeStyle = 'rgba(226,200,145,.5)'; g.lineWidth = R * 0.4; g.beginPath(); g.ellipse(x, y, R * 1.8, R * 0.42, -0.3, 0, TAU); g.stroke(); }
+    g.save(); g.beginPath(); g.arc(x, y, R, 0, TAU); g.clip(); box(g, x - R, y - R, R * 2, R * 2, p.water ? '#2a5f92' : p.color);
+    for (let k = 0; k < 7; k++) if (p.gas) box(g, x - R, y - R + R * 2 * k / 7, R * 2, R * 0.14, k % 2 ? 'rgba(255,255,255,.2)' : 'rgba(80,50,30,.25)'); else { g.fillStyle = k % 2 ? 'rgba(92,122,72,.9)' : 'rgba(245,248,252,.55)'; g.beginPath(); g.ellipse(x + (hash(k, 401) - 0.5) * R * 1.7, y + (hash(k, 402) - 0.5) * R * 1.7, R * (0.2 + 0.3 * hash(k, 403)), R * 0.15, hash(k, 404) - 0.5, 0, TAU); g.fill(); }
+    const f = g.createRadialGradient(x - R * 0.5, y - R * 0.4, R * 0.2, x, y, R * 1.1); f.addColorStop(0, 'rgba(255,255,255,.2)'); f.addColorStop(0.5, 'rgba(0,0,10,.1)'); f.addColorStop(1, 'rgba(0,0,10,.9)'); box(g, x - R, y - R, R * 2, R * 2, f); g.restore(); g.globalAlpha = 1;
+  }
+  if (high > 5000 || z < 0.3) return;
+  const base = cy + min(high * z, 90 + H * 0.6 * (1 - Math.exp(-high / 900))), fadeOut = min(1, (5000 - high) / 2500);
+  for (const [k, s, tone, lift, seed] of [[0.12, 0.16, 0.3, 34, 1], [0.3, 0.3, 0.52, 12, 2]]) {
+    const color = mixColor(b.atm ? mixColor('#05070f', b.sky, min(1, air)).replace(/rgb\((\d+),(\d+),(\d+)\)/, (_, r, q, t) => `#${[r, q, t].map((n) => (+n).toString(16).padStart(2, '0')).join('')}`) : '#05070f', b.dark || b.color, tone);
+    g.globalAlpha = fadeOut; g.beginPath(); g.moveTo(-9, H + 9);
+    for (let x = -8; x <= W + 12; x += 5) { const q = (x - W / 2) / s - th * b.R * k, h = (wave(q / 620, b.seed + seed) * 150 + wave(q / 170, b.seed + seed + 5) * 44 + wave(q / 40, b.seed + seed + 9) * 8) * s * min(1.5, b.rough + 0.3); g.lineTo(x, base - lift - max(-lift + 4, h)); }
+    g.lineTo(W + 12, H + 9); g.closePath(); g.fillStyle = color; g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
 /* ---- The view from beside the ship ---- */
 export function drawStars(g, W, H, turn, alpha) {
   if (alpha <= 0.02) return;
@@ -65,6 +91,7 @@ export function drawFlight(g, W, H, G, cam, puffs, time) {
   g.fillStyle = '#05070f'; g.fillRect(0, 0, W, H);
   if (b.id !== 'Sun') drawStars(g, W, H, (PI / 2 - th) * -1, 1 - min(1, air * 1.6));
   if (air > 0.01) { const f = g.createLinearGradient(0, 0, 0, H); f.addColorStop(0, mixColor('#05070f', b.sky, min(1, air * 0.85))); f.addColorStop(1, mixColor('#05070f', b.sky, min(1, air * 1.25))); g.globalAlpha = min(1, air * 2.5); g.fillStyle = f; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  backdrop(g, W, H, b, th, max(0, alt - terrain(b, th)), z, H * 0.46 + cam.y, air);
   g.save();
   g.translate(W / 2 + cam.x, H * 0.46 + cam.y);
   g.scale(z, -z);
@@ -76,11 +103,23 @@ export function drawFlight(g, W, H, G, cam, puffs, time) {
       g.globalAlpha = 0.55; g.fillStyle = f; g.beginPath(); g.arc(0, -r, b.R + b.atm, 0, TAU); g.fill(); g.globalAlpha = 1;
     }
     land(g, G, b, r, th, D, z);
+    const high = alt - terrain(b, th); // shadow right under the ship
+    if (high < 60 && v.parts.length && !b.gas) { const w = v.size * 0.75, f = g.createRadialGradient(0, 0, 0, 0, 0, w); f.addColorStop(0, `rgba(0,0,0,${0.5 * (1 - high / 60)})`); f.addColorStop(1, 'rgba(0,0,0,0)'); g.save(); g.translate(0, -high - 0.25); g.scale(1, 0.14); g.fillStyle = f; g.fillRect(-w, -w, w * 2, w * 2); g.restore(); }
   }
   g.rotate(PI / 2 - th);
   puffs.draw(g, v.x, v.y);
   const thin = 1 - min(1, density(b, alt) / 1.2) ** 0.5;
   for (const d of G.debris) { if (abs(d.x - v.x) + abs(d.y - v.y) > D * 2) continue; g.save(); g.translate(d.x - v.x, d.y - v.y); drawShip(g, d, { thin, time, wind: atan2(-d.vy, -d.vx) - PI / 2 }); g.restore(); }
+  for (const c of G.parked) { // ships left here earlier
+    if (c.body !== G.body) continue;
+    const [x, y] = spotOf(c, G.t), dx = x - v.x, dy = y - v.y, far = hypot(dx, dy);
+    if (far > D * 1.5) continue;
+    g.save(); g.translate(dx, dy);
+    if (z > 1.2) drawShip(g, c.v, { thin, time });
+    g.rotate(th - PI / 2); g.scale(1 / z, -1 / z); g.font = '600 12px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(c.name, 1, -max(14, 5 * z) + 1); g.fillStyle = '#d9f7e6'; g.fillText(c.name, 0, -max(14, 5 * z));
+    if (z <= 1.2) { g.beginPath(); g.arc(0, 0, 4, 0, TAU); g.fill(); }
+    g.restore();
+  }
   if (v.glow > 0.02) {
     const a = atan2(v.vy, v.vx), f = g.createRadialGradient(0, 0, v.size * 0.3, 0, 0, v.size * 2.6);
     f.addColorStop(0, `rgba(255,170,80,${v.glow * 0.7})`); f.addColorStop(1, 'rgba(255,70,20,0)');
@@ -124,7 +163,9 @@ function land(g, G, b, r, th, D, z) {
       const k = hash(n, b.seed), q = (n + hash(n, 5) * 0.8) * gap / b.R;
       if (k > 0.55 || (b.id === 'Earth' && (abs(q - PI / 2) * b.R < 45 || isWater(b, q))) || b.gas) continue;
       const [x, y] = spot(q, terrain(b, q)), s = 0.6 + 1.8 * hash(n, 6);
-      if (b.id === 'Earth') { box(g, x - 0.12, y - 0.3, 0.24, 1.4, '#3f3125'); for (let t = 0; t < 4; t++) { const u = s * (1 - t * 0.2), v = y + 0.7 + t * s * 0.62; g.fillStyle = k < 0.25 ? '#24402b' : '#2f4d31'; g.beginPath(); g.moveTo(x - u, v); g.lineTo(x, v + s * 1.05); g.lineTo(x + u, v); g.fill(); g.fillStyle = 'rgba(150,170,110,.16)'; g.beginPath(); g.moveTo(x - u, v); g.lineTo(x, v + s * 1.05); g.lineTo(x - u * 0.2, v); g.fill(); } } else { g.fillStyle = k < 0.3 ? b.dark : mixColor(b.color, b.dark, 0.6); g.beginPath(); g.ellipse(x, y, s * 0.8, s * 0.4, 0, 0, TAU); g.fill(); }
+      if (b.id === 'Earth') { box(g, x - 0.12, y - 0.3, 0.24, 1.4, '#3f3125'); for (let t = 0; t < 4; t++) { const u = s * (1 - t * 0.2), v = y + 0.7 + t * s * 0.62; g.fillStyle = k < 0.25 ? '#24402b' : '#2f4d31'; g.beginPath(); g.moveTo(x - u, v); g.lineTo(x, v + s * 1.05); g.lineTo(x + u, v); g.fill(); g.fillStyle = 'rgba(150,170,110,.16)'; g.beginPath(); g.moveTo(x - u, v); g.lineTo(x, v + s * 1.05); g.lineTo(x - u * 0.2, v); g.fill(); } } else { const tone = k < 0.3 ? b.dark : mixColor(b.color, b.dark, 0.6), lump = (dy, grow, fill) => { g.fillStyle = fill; g.beginPath(); for (let i = 0; i <= 8; i++) { const q = i / 8 * PI, m = grow * s * (0.7 + 0.4 * hash(n * 9 + i, 31)); g.lineTo(x + cos(q) * m, y + dy + sin(q) * m * 0.6 - 0.12); } g.closePath(); g.fill(); };
+        if (k < 0.16) { g.fillStyle = 'rgba(0,0,0,.28)'; g.beginPath(); g.ellipse(x, y - 0.05, s * 2.4, s * 0.24, 0, 0, TAU); g.fill(); g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 0.12; g.beginPath(); g.ellipse(x, y - 0.05, s * 2.4, s * 0.24, 0, PI, TAU); g.stroke(); } else { lump(0, 1, 'rgba(0,0,0,.35)'); lump(0.02, 0.94, tone); g.save(); g.translate(-s * 0.16, s * 0.07); lump(0, 0.55, 'rgba(255,255,255,.13)'); g.restore(); }
+      }
     }
   }
   if (b.id === 'Earth' && z > 0.03) {
@@ -210,6 +251,14 @@ export function drawMap(g, W, H, G, map, time) {
     }
     map.spots.push({ id: b.id, x, y, r });
     if (r > 50) { if (r < W) label(b.id, x, y + 5, '#ffffff', 15); } else label(b.id, x, y + r + 16, b.id === G.target ? COOL : '#c9d3ea');
+  }
+  // Ships left behind
+  for (const c of G.parked) {
+    const b = BODIES[c.body];
+    if (b.R * z < 5) continue;
+    const [bx, by] = from(G, c.body, map), [px, py] = spotOf(c, G.t), x = X(bx + px), y = Y(by + py), tint = c.works ? '#7cf0b1' : '#b9c6e4';
+    if (c.o) { g.strokeStyle = tint; g.globalAlpha = 0.4; g.lineWidth = 1.2; g.beginPath(); for (let k = 0; k <= 120; k++) { const p = atAnomaly(c.o, k / 120 * TAU); k ? g.lineTo(X(bx + p[0]), Y(by + p[1])) : g.moveTo(X(bx + p[0]), Y(by + p[1])); } g.stroke(); g.globalAlpha = 1; }
+    g.fillStyle = tint; g.save(); g.translate(x, y); g.rotate(PI / 4); g.fillRect(-4, -4, 8, 8); g.restore(); label(c.name, x, y - 10, tint, 12);
   }
   if (!G.v.parts.length) return;
   // Paths

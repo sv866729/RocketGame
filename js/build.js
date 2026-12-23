@@ -1,7 +1,7 @@
 // The yard: drag parts from the shelf, snap them together, launch.
 import { $, make, toast, sheet, fit, gestures } from './ui.js';
 import { load, save } from './store.js';
-import { PARTS, CATS, CELL, overlap, joined, link, flood, rootOf, report, dryMass, maxFuel, sleeve, widthBelow, sections, stagePlan } from './parts.js';
+import { PARTS, CATS, CELL, overlap, inside, joined, link, flood, rootOf, report, dryMass, maxFuel, sleeve, widthBelow, sections, stagePlan } from './parts.js';
 import { listStages } from './stages.js';
 import { drawPart, drawSleeve } from './art.js';
 import { clunk } from './sound.js';
@@ -126,14 +126,23 @@ function autoPlace(type) {
   const p = fresh(type), s = PARTS[type], all = design.parts;
   if (!all.length) { p.x = -p.w / 2; return add([p]); }
   const middle = all.filter((q) => !PARTS[q.type].radial && Math.abs(q.x + q.w / 2) < 0.6), base = sel && all.includes(sel) ? sel : null, spots = [];
-  const stack = (q, up) => { const w = s.wide ? (up ? q.tw ?? PARTS[q.type].narrow ?? q.w : widthBelow(q, all)) : p.w, n = { ...p, w, x: q.x + (q.w - w) / 2, y: up ? q.y + q.h : q.y - p.h, ...(s.tw ? { tw: Math.max(2, w - 2) } : {}) }; spots.push(n); };
+  const stack = (q, up) => { const w = s.wide ? (up ? q.tw ?? PARTS[q.type].narrow ?? q.w : widthBelow(q, all)) : p.w, n = { ...p, w, x: q.x + (q.w - w) / 2, y: up ? q.y + q.h : (s.sep && all.find((r) => PARTS[r.type].wheel && r.y + r.h === q.y) || q).y - p.h, ...(s.tw ? { tw: Math.max(2, w - 2) } : {}) }; spots.push(n); };
+  if (s.shroud) { // cover everything above the highest separator
+    const seat = middle.filter((q) => q.type === 'sep' && all.some((r) => r.y >= q.y + q.h)).sort((a, b) => b.y - a.y)[0];
+    if (!seat) return toast('Put a separator under your cargo first, then add the fairing.');
+    const load = all.filter((q) => q.y >= seat.y + seat.h), half = Math.max(seat.w / 2, ...load.map((q) => Math.max(q.x + q.w, -q.x))), w = 2 * Math.ceil(half), n = { ...p, w, x: -w / 2, y: seat.y + seat.h };
+    n.h = Math.max(6, Math.ceil(Math.max(...load.map((q) => q.y + q.h)) - n.y + w * 0.4));
+    return w <= 12 && free([n], all) ? add([n]) : toast('The cargo is too wide for a fairing');
+  }
+  if (s.wheel) for (const q of [...(base ? [base, ...base.links] : []), ...middle].filter((r) => PARTS[r.type].bottom && !PARTS[r.type].wheel && !PARTS[r.type].engine && r.w >= p.w * 2)) for (let x = q.x + q.w - p.w; x >= 0; x--) spots.push({ ...p, x, y: q.y - p.h });
   if (s.radial) {
-    const hosts = [...(base ? [base] : []), ...middle.filter((q) => PARTS[q.type].side).sort((a, b) => a.y - b.y)];
+    const near = base && PARTS[base.type].radial ? base.links.filter((q) => PARTS[q.type].side) : [];
+    const hosts = [...(base ? [base] : []), ...near, ...middle.filter((q) => PARTS[q.type].side).sort((a, b) => a.y - b.y)];
     for (const q of hosts) for (let y = type === 'sidechute' ? q.y + q.h - p.h : q.y; y >= q.y && y + p.h <= Math.max(q.y + q.h, q.y + p.h); y += type === 'sidechute' ? -1 : 1) spots.push({ ...p, x: q.x + q.w, y });
   } else {
     const order = [...middle].sort((a, b) => a.y - b.y), low = order[0], high = order[order.length - 1];
-    if (base && !PARTS[base.type].radial) stack(base, !!(s.chute || s.cone));
-    if (base) { if (s.side && PARTS[base.type].sep && PARTS[base.type].radial) for (let y = base.y - 2; y > base.y - p.h; y--) spots.push({ ...p, x: base.x >= 0 ? base.x + base.w : base.x - p.w, y }, { ...p, x: base.x >= 0 ? base.x + base.w : base.x - p.w, y: 2 * base.y - y - 2 }); if (!PARTS[base.type].radial) stack(base, !(s.chute || s.cone)); }
+    if (base && !PARTS[base.type].radial) stack(base, !!(s.bottom && !s.top));
+    if (base) { if (s.side && PARTS[base.type].sep && PARTS[base.type].radial) for (let y = base.y - 2; y > base.y - p.h; y--) spots.push({ ...p, x: base.x >= 0 ? base.x + base.w : base.x - p.w, y }, { ...p, x: base.x >= 0 ? base.x + base.w : base.x - p.w, y: 2 * base.y - y - 2 }); if (!PARTS[base.type].radial) stack(base, !(s.bottom && !s.top)); }
     if (low) stack(low, false);
     if (high) stack(high, true);
   }
@@ -143,7 +152,7 @@ function autoPlace(type) {
     const t = mirror && oneSide([n]) ? mirrored(n) : null;
     return add(t && free([t], [...all, n]) ? [n, t] : [n]);
   }
-  toast(PARTS[type].radial ? 'Needs a tank with space on its side' : 'No free spot. Drag it where you want it.');
+  toast(PARTS[type].radial ? 'Needs a part with free space on its side' : 'No free spot. Drag it where you want it.');
 }
 function add(parts) { remember(); design.parts = [...design.parts, ...parts]; sel = parts[0]; clunk(); changed(); reveal(parts[0]); }
 /** Zooms out if a part ended up behind the panels. */
@@ -158,8 +167,8 @@ function resize(p, key, by) {
       const rest = (start) => flood(start, (r) => r === q), root = rootOf(design.parts);
       for (const r of q.links) if (r.y + r.h === q.y) { const g = rest(r); if (!g.has(root) || r === root) g.forEach((k) => below.add(k)); }
       if (root && below.has(root)) below.clear();
-      q.h += by; q.y -= by;
-      for (const r of below) r.y -= by;
+      q.h += by;
+      if (!PARTS[q.type].shroud) { q.y -= by; for (const r of below) r.y -= by; }
     } else if (key === 'w') {
       const side = q.links.find((r) => PARTS[r.type].radial && PARTS[r.type].sep), dir = side ? Math.sign(q.x - side.x) : 0;
       q.x += dir > 0 ? 0 : dir < 0 ? -by : -by / 2;
@@ -185,7 +194,7 @@ function inspect() {
     make('button', { 'aria-label': `${name} smaller`, disabled: p[key] <= lo, onclick: () => resize(p, key, -by) }, '−'), make('b', {}, `${value * CELL} m`), make('button', { 'aria-label': `${name} bigger`, disabled: p[key] >= hi, onclick: () => resize(p, key, by) }, '+'));
   const mass = dryMass(p) + maxFuel(p);
   box.replaceChildren(...[
-    make('div', { class: 'what' }, make('strong', {}, s.name), make('small', {}, `${mass < 1000 ? `${Math.round(mass)} kg` : `${(mass / 1000).toFixed(1)} t`}${s.thrust ? ` · ${Math.round(s.thrust / 1000)} kN · efficiency ${s.sea}/${s.vac} s` : ''}`)),
+    make('div', { class: 'what' }, make('strong', {}, s.name), make('small', {}, `${s.sun || s.watts ? `${s.sun ? 'Solar power' : 'Steady power'} ${s.sun || s.watts} · ` : s.cell ? `Battery ${s.cell} · ` : ''}${mass < 1000 ? `${Math.round(mass)} kg` : `${(mass / 1000).toFixed(1)} t`}${s.thrust ? ` · ${Math.round(s.thrust / 1000)} kN · efficiency ${s.sea}/${s.vac} s` : ''}`), s.note && (s.cat === 'sat' || s.cat === 'rover') && !s.wide ? make('small', {}, s.note) : null),
     s.wide && step('Width', 'w', 2, p.tw ? Math.max(2, 2) : 2, 12, p.w), p.tw !== undefined && step('Top', 'tw', 2, 2, 12, p.tw), s.tall && step('Height', 'h', 1, 1, 60, p.h),
     make('button', { class: 'plain bad', onclick: () => { remember(); const out = new Set([p, ...twins([p])]); design.parts = design.parts.filter((q) => !out.has(q)); sel = null; changed(); } }, 'Remove'),
   ].filter(Boolean));
@@ -217,7 +226,7 @@ function details() {
     make('h3', {}, 'What each press of Stage does'),
     make('ol', { class: 'stages' }, ...stats.stages.map((s) => make('li', {}, s.text, s.dv > 1 ? make('b', {}, `${Math.round(s.dv).toLocaleString('en')} m/s`) : null))),
     ...(stats.loose ? [make('p', { class: 'warn' }, `${stats.loose} part${stats.loose > 1 ? 's aren\'t' : ' isn\'t'} attached and will be left behind.`)] : []),
-  ] : [make('p', {}, 'Every rocket needs a crew capsule or a probe core to fly it.')]);
+  ] : [make('p', {}, 'Every rocket needs a capsule, probe core, satellite core or rover body to fly it.')]);
 }
 export const rockets = () => load('rockets', []);
 function saveRocket() {
@@ -270,7 +279,8 @@ function frame() {
 }
 function pick(s) {
   const [x, y] = cellAt(s), pad = Math.min(1.2, 10 / cam.zoom);
-  return design.parts.findLast((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) || design.parts.find((p) => x >= p.x - pad && x <= p.x + p.w + pad && y >= p.y - pad && y <= p.y + p.h + pad);
+  const hit = (p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h;
+  return design.parts.findLast((p) => hit(p) && !PARTS[p.type].shroud) || design.parts.findLast(hit) || design.parts.find((p) => x >= p.x - pad && x <= p.x + p.w + pad && y >= p.y - pad && y <= p.y + p.h + pad);
 }
 let grabbed = null;
 gestures(canvas, {
@@ -300,17 +310,17 @@ function draw() {
   const root = rootOf(design.parts), whole = root ? flood(root) : new Set(design.parts), out = drag && !drag.isNew ? new Set(design.parts.filter((p) => !drag.others.includes(p))) : null;
   for (const p of design.parts) {
     if (out?.has(p)) continue;
-    drawPart(g, p);
+    if (!PARTS[p.type].shroud) drawPart(g, p);
     if (!whole.has(p) && !drag) { g.strokeStyle = '#ff5a4a'; g.lineWidth = 2 / z; g.setLineDash([4 / z, 3 / z]); g.strokeRect(p.x, p.y, p.w, p.h); g.setLineDash([]); }
   }
   // Sleeves are see-through here so the engine inside can still be picked
   const shown = drag ? [...design.parts.filter((p) => !out?.has(p)), ...drag.show, ...(drag.twin || [])] : design.parts;
   for (const p of shown) { const s = sleeve(p, shown); if (s) { g.globalAlpha = s.solid ? 1 : 0.6; drawSleeve(g, p, s); g.globalAlpha = 1; } }
+  for (const p of design.parts) if (PARTS[p.type].shroud && !out?.has(p)) { g.globalAlpha = 0.45; drawPart(g, p); g.globalAlpha = 1; } // so you can see your cargo
   if (sel && !drag && design.parts.includes(sel)) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2.5 / z; for (const p of [sel, ...twins([sel])]) g.strokeRect(p.x - 0.12, p.y - 0.12, p.w + 0.24, p.h + 0.24); }
   if (marked && !drag) { g.strokeStyle = '#7cf0b1'; g.lineWidth = 3 / z; for (const p of marked.parts) g.strokeRect(p.x - 0.15, p.y - 0.15, p.w + 0.3, p.h + 0.3); }
   if (drag) {
-    g.globalAlpha = drag.over ? 0.35 : 0.9;
-    for (const p of [...drag.show, ...(drag.twin || [])]) { drawPart(g, p); if (!drag.over) { g.strokeStyle = drag.ok ? '#7cf0b1' : '#ff5a4a'; g.lineWidth = 2 / z; g.strokeRect(p.x, p.y, p.w, p.h); } }
+    for (const p of [...drag.show, ...(drag.twin || [])]) { g.globalAlpha = drag.over ? 0.35 : PARTS[p.type].shroud ? 0.5 : 0.9; drawPart(g, p); if (!drag.over) { g.strokeStyle = drag.ok ? '#7cf0b1' : '#ff5a4a'; g.lineWidth = 2 / z; g.strokeRect(p.x, p.y, p.w, p.h); } }
     g.globalAlpha = 1;
   }
   g.restore();
@@ -323,7 +333,7 @@ export function setup(onLaunch, onHome) {
   $('b-home').onclick = onHome; $('b-name').onclick = saveRocket; $('b-stats').onclick = details; $('b-undo').onclick = undo; $('b-fit').onclick = frame;
   $('b-mirror').onclick = () => { mirror = !mirror; $('b-mirror').setAttribute('aria-pressed', mirror); toast(mirror ? 'Mirror on: side parts come in pairs' : 'Mirror off'); };
   $('b-launch').onclick = () => {
-    if (!stats.mass) return toast('Add a crew capsule or probe core first');
+    if (!stats.mass) return toast('Add a capsule, probe core, satellite core or rover body first');
     if (stats.loose) toast(`${stats.loose} loose part${stats.loose > 1 ? 's' : ''} left behind`);
     launch(current());
   };

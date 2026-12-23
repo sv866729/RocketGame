@@ -23,7 +23,7 @@ There is no build step: GitHub Pages serves these files as they are.
 | `js/bodies.js` | Planets and moons |
 | `js/sim.js` | Flight physics, staging, landing and time warp |
 | `js/orbit.js`, `js/plan.js` | Orbits and the burn planner |
-| `js/art.js` | How parts, flames and smoke look |
+| `js/art.js`, `js/gear.js` | How parts, flames and smoke look (`gear.js`: satellites and rovers) |
 | `js/draw.js` | The flight view and the map |
 | `js/stages.js` | The stage list on the right |
 | `js/build.js`, `js/fly.js`, `js/app.js` | The yard, flight and menu screens |

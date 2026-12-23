@@ -1,6 +1,6 @@
 // The flight itself: forces, fuel, staging, landing, heat and time warp. No drawing in here.
 import { BODIES, bodyAt, terrain, isWater, density } from './bodies.js';
-import { PARTS, CELL, dryMass, maxFuel, link, flood, rootOf, sections, nextStage, sleeve } from './parts.js';
+import { PARTS, CELL, dryMass, maxFuel, link, flood, rootOf, sections, nextStage, sleeve, inside, cargo } from './parts.js';
 import { orbitFrom, at, predict } from './orbit.js';
 
 const { sin, cos, abs, hypot, min, max, atan2, sqrt, sign, PI } = Math;
@@ -14,7 +14,7 @@ export function makeVessel(design) {
   for (const p of parts) p.sleeve = sleeve(p, parts); // kept after separation, so it falls away with the lower stage
   link(parts);
   const root = rootOf(parts), keep = flood(root);
-  const v = { parts: parts.filter((p) => keep.has(p)), x: 0, y: 0, vx: 0, vy: 0, ang: 0, av: 0, landed: false, legs: false, still: 0 };
+  const v = { parts: parts.filter((p) => keep.has(p)), x: 0, y: 0, vx: 0, vy: 0, ang: 0, av: 0, landed: false, legs: false, panels: false, charge: 1, driven: 0, roll: 0, still: 0 };
   rebuild(v);
   return v;
 }
@@ -30,7 +30,12 @@ export function rebuild(v) {
   v.air = {};
   const lines = { up: new Map(), down: new Map(), left: new Map(), right: new Map() };
   const put = (m, k, p, better) => { const old = m.get(k); if (!old || better(p, old)) m.set(k, p); };
+  v.wheels = v.parts.filter((p) => PARTS[p.type].wheel).length;
+  v.rolls = v.wheels > 0 && min(...v.parts.filter((p) => PARTS[p.type].wheel).map((p) => p.y)) <= min(...v.parts.map((p) => p.y)); // the wheels are what it stands on
+  v.cells = v.parts.reduce((a, p) => a + (PARTS[p.type].cell || 0), 0);
   for (const p of v.parts) {
+    p.in = v.parts.some((q) => q !== p && PARTS[q.type].shroud && inside(q, p));
+    if (p.in) continue; // out of the wind
     for (let i = 0; i < p.w; i++) { put(lines.up, p.x + i, p, (a, b) => a.y > b.y); put(lines.down, p.x + i, p, (a, b) => a.y < b.y); }
     for (let i = 0; i < p.h; i++) { put(lines.left, p.y + i, p, (a, b) => a.x < b.x); put(lines.right, p.y + i, p, (a, b) => a.x > b.x); }
   }
@@ -95,22 +100,108 @@ function piece(v, group) {
 }
 
 /* ---- A flight ---- */
-export function newFlight(design, opts = {}) {
+export function newFlight(design, opts = {}, parked = []) {
   const v = makeVessel(design), b = BODIES.Earth, floor = min(...v.parts.map((p) => p.y)) * CELL;
   v.y = b.R + terrain(b, PI / 2) + v.cy - floor;
   v.landed = true;
-  return { t: 0, body: 'Earth', v, debris: [], thr: 0, turn: 0, hold: 'steady', warp: 0, warpTo: null, node: null, auto: false, target: 'Moon', opts, path: null, pathAt: -1, events: [], been: { }, over: false, started: false, design };
+  return { t: 0, body: 'Earth', v, debris: [], thr: 0, turn: 0, hold: 'steady', warp: 0, warpTo: null, node: null, auto: false, target: 'Moon', opts, path: null, pathAt: -1, events: [], been: { }, over: false, started: false, design, parked };
 }
 export function pack(G) {
-  const { v, debris, path, events, turn, ...rest } = G;
-  const parts = v.parts.map(({ links, sec, mass, ...p }) => p);
-  const { x, y, vx, vy, ang, av, landed, legs, cx, cy } = v;
-  return { ...rest, warp: 0, warpTo: null, v: { parts, x, y, vx, vy, ang, av, landed, legs, cx, cy } };
+  const { v, debris, path, events, turn, parked, ...rest } = G;
+  return { ...rest, warp: 0, warpTo: null, v: packShip(v) };
 }
-export function unpack(saved) {
-  const G = { ...saved, v: { ...saved.v, parts: saved.v.parts.map((p) => ({ ...p })), still: 0, keep: true }, debris: [], events: [], turn: 0, path: null, pathAt: -1 };
-  rebuild(G.v);
+function packShip(v) {
+  const parts = v.parts.map(({ links, sec, mass, ...p }) => p);
+  const { x, y, vx, vy, ang, av, landed, legs, cx, cy, panels, charge, driven, roll, drove, name } = v;
+  return { parts, x, y, vx, vy, ang, av, landed, legs, cx, cy, panels, charge, driven, roll, drove, name };
+}
+const wakeShip = (s) => { const v = { charge: 1, driven: 0, roll: 0, panels: false, ...s, parts: s.parts.map((p) => ({ ...p })), still: 0, keep: true }; rebuild(v); return v; };
+export function unpack(saved, parked = []) {
+  const G = { ...saved, v: wakeShip(saved.v), parked, debris: [], events: [], turn: 0, path: null, pathAt: -1 };
   return G;
+}
+
+/* ---- Ships left behind: satellites, rovers and landers stay where you leave them ---- */
+const has = (v, k) => v.parts.some((p) => PARTS[p.type][k]);
+/** A satellite that does its job: a brain, an antenna and a source of power. */
+export const working = (v) => has(v, 'command') && has(v, 'antenna') && (has(v, 'sun') || has(v, 'watts'));
+function steady(G, v) {
+  if (!has(v, 'command')) return null;
+  if (v.landed || (v !== G.v && v.still >= 0.7)) return { landed: true };
+  const b = BODIES[G.body], o = orbitFrom(b.mu, v.x, v.y, v.vx, v.vy, G.t);
+  return !o.hyp && o.rp >= b.low && o.ra < b.soi ? { o } : null;
+}
+/** True when the ship you are flying can be left on its own. */
+export const canLeave = (G) => !G.over && G.started && !thrusting(G) && !!steady(G, G.v);
+function record(G, v) {
+  const how = steady(G, v);
+  if (!how) return null;
+  if (how.o && !v.panels && has(v, 'fold')) { v.panels = true; for (const p of v.parts) if (PARTS[p.type].fold) p.open = 1; }
+  if (!v.name) {
+    const kind = v.wheels ? 'Rover' : has(v, 'antenna') ? 'Satellite' : v.parts.some((p) => p.type === 'capsule') ? 'Capsule' : 'Probe';
+    v.name = `${kind} ${1 + Math.max(0, ...G.parked.map((c) => (c.name.startsWith(`${kind} `) && +c.name.slice(kind.length + 1)) || 0))}`;
+  }
+  const c = { name: v.name, body: G.body, o: how.o || null, works: working(v), wheels: v.wheels, been: { ...G.been }, v: { ...packShip(v), av: 0, landed: !!how.landed } };
+  G.parked.push(c);
+  return c;
+}
+/** Leaves the ship you are flying. Returns its record, or null if it wouldn't stay put. */
+export const leaveShip = (G) => (canLeave(G) ? record(G, G.v) : null);
+/** Where a parked ship is right now, measured from its world: [x, y, vx, vy]. */
+export const spotOf = (c, t) => (c.o ? at(c.o, t) : [c.v.x, c.v.y, 0, 0]);
+/** Takes control of a parked ship. The one you were flying is parked first. */
+export function takeOver(G, c) {
+  if (G.v?.parts.length && !G.over && G.started) { if (!canLeave(G)) return false; record(G, G.v); }
+  settleDebris(G);
+  G.parked.splice(G.parked.indexOf(c), 1);
+  G.v = wakeShip(c.v); G.v.name = c.name;
+  [G.v.x, G.v.y, G.v.vx, G.v.vy] = spotOf(c, G.t);
+  Object.assign(G, { body: c.body, been: { ...c.been }, over: false, started: true, thr: 0, turn: 0, hold: 'steady', warp: 0, warpTo: null, node: null, auto: false, path: null, last: null });
+  return true;
+}
+/** A flight that starts with a parked ship instead of a launch. */
+export function flyParked(c, opts, parked) {
+  const G = { t: 0, body: c.body, v: { parts: [] }, debris: [], target: 'Moon', opts, pathAt: -1, events: [], been: {}, over: false, started: false, design: null, parked };
+  takeOver(G, c);
+  return G;
+}
+/** Before loose pieces are forgotten, anything with a brain is parked if it can be. */
+function settleDebris(G, gone = G.debris) {
+  for (const d of gone) if (d.parts.length && has(d, 'command')) { const c = record(G, d); G.events.push(c ? { type: 'parked', craft: c } : { type: 'say', text: 'A piece you let go was lost. It wasn\'t landed or in a steady orbit.' }); }
+  G.debris = G.debris.filter((d) => !gone.includes(d));
+}
+/** Stands a ship upright on the ground, so many metres to the right of where it is. */
+export function setDown(G, v, across = 0) {
+  const b = BODIES[G.body], th = atan2(v.y, v.x) - across / b.R, r = b.R + terrain(b, th) + v.cy - lowEdge(v) * CELL;
+  Object.assign(v, { x: r * cos(th), y: r * sin(th), vx: 0, vy: 0, av: 0, ang: th - PI / 2, landed: true, still: 1, drove: true });
+}
+const lowEdge = (v) => min(...v.parts.map((p) => (PARTS[p.type].leg && v.legs ? p.y - 4 : p.y)));
+export const toppled = (G) => G.v.rolls && G.v.landed && abs(wrap(G.v.ang - atan2(G.v.y, G.v.x) + PI / 2)) > 0.9;
+const driving = (G) => !!G.turn && G.v.rolls && !G.over;
+/** True while the wheels can push: the turn buttons drive instead. */
+export const onWheels = (G) => G.v.rolls && !toppled(G) && (G.v.landed || G.v.grip > 0);
+
+/* ---- Electric power ---- */
+export function sunlight(G) {
+  let b = BODIES[G.body];
+  if (!b.parent) return clamp(BODIES.Earth.a / hypot(G.v.x, G.v.y), 0, 3);
+  while (b.parent !== 'Sun') b = BODIES[b.parent];
+  return min(3, BODIES.Earth.a / b.a);
+}
+export const making = (G) => G.v.parts.reduce((a, p) => a + (PARTS[p.type].watts || 0) + (PARTS[p.type].sun || 0) * (p.open > 0.9 ? sunlight(G) : 0), 0);
+function foldOut(v, dt) { for (const p of v.parts) { const P = PARTS[p.type]; if (P.leg || P.fold) p.open = clamp(p.open + ((P.leg ? v.legs : v.panels) ? dt : -dt) * (P.fold ? 0.5 : 1), 0, 1); } }
+const unfolding = (v) => v.parts.some((p) => PARTS[p.type].leg && p.open > 0 && p.open < 1);
+
+/* ---- Instruments ---- */
+const HEAT = { Sun: 5500, Mercury: 167, Venus: 464, Earth: 15, Moon: -20, Mars: -65, Jupiter: -110, Io: -130, Europa: -160, Ganymede: -163, Callisto: -139, Saturn: -140, Titan: -179, Uranus: -195, Neptune: -200 };
+const SOIL = { Mercury: 'iron-rich rock, baked dry', Venus: 'dark volcanic basalt', Earth: 'soil, roots and a surprised worm', Moon: 'fine grey dust and glassy beads', Mars: 'rusty dust with traces of old water', Io: 'yellow sulphur frost', Europa: 'clean water ice with salt', Ganymede: 'dirty ice and clay', Callisto: 'ancient ice mixed with rock', Titan: 'icy sand that smells of petrol' };
+/** Uses an instrument. Returns what it says; good readings also go in the logbook. */
+export function measure(G, tool) {
+  const b = BODIES[G.body], alt = max(0, altitude(G)), rho = density(b, alt), found = (text) => { G.events.push({ type: 'find', body: b.id, tool, text }); return text; };
+  if (tool === 'photo') return found(ground(G) < 100 ? `A view from the ground on ${b.id}` : `${b.id} from ${Math.round(alt / 1000).toLocaleString('en')} km up`);
+  if (tool === 'weather') return found(`${rho || G.v.landed ? `About ${HEAT[b.id]}°C` : 'No air up here'}, ${rho ? `air ${rho < 0.01 ? 'almost too thin to measure' : `${(rho / 1.2).toFixed(2)} times as thick as Earth's`}` : 'no wind'}, gravity ${(b.mu / hypot(G.v.x, G.v.y) ** 2 / 9.81).toFixed(2)} of Earth's`);
+  if (!G.v.landed) return 'The drill only works on the ground';
+  return found(`Dug up ${isWater(b, atan2(G.v.y, G.v.x)) ? 'sea water' : SOIL[b.id] || 'nothing solid'}`);
 }
 const say = (G, text) => G.events.push({ type: 'say', text });
 
@@ -175,10 +266,46 @@ export function nodeState(G) {
 function aim(G) {
   const v = G.v, V = hypot(v.vx, v.vy), up = atan2(v.y, v.x) - PI / 2, dir = atan2(v.vy, v.vx) - PI / 2;
   if (G.hold === 'pro') return V > 1 ? dir : up;
-  if (G.hold === 'retro') return V < 4 && ground(G) < 1500 ? up : V > 0.5 ? dir + PI : null;
+  if (G.hold === 'climb') return up - lean(G);
+  if (G.hold === 'land') { // brake sideways, but keep enough push underneath not to drop too fast
+    const b = BODIES[G.body], r = hypot(v.x, v.y), side = (v.vx * v.y - v.vy * v.x) / r, down = -(v.vx * v.x + v.vy * v.y) / r, { a } = power(G);
+    if (abs(side) > 6 && a) {
+      const calm = sqrt(max(0, a - b.g) * max(0, ground(G) - 20) * 0.7), lift = clamp(max(down / V, (b.g - side * side / r + 0.5 * (down - calm)) / a), 0, 0.96);
+      return up + sign(side) * Math.acos(lift);
+    }
+  }
+  if (G.hold === 'retro' || G.hold === 'land') return V < 4 && ground(G) < 1500 ? up : V > 0.5 ? dir + PI : null;
   if (G.hold === 'burn') { const d = burnVector(G); return d && hypot(...d) > 0.05 ? atan2(d[1], d[0]) - PI / 2 : null; }
   if (G.hold === 'up') return up;
   return null;
+}
+/** How far to lean over while climbing: gently through air, quickly where there is none. */
+function lean(G) {
+  const b = BODIES[G.body];
+  return b.atm ? 1.45 * sqrt(clamp((altitude(G) - 500) / (b.atm * 0.73), 0, 1)) : 1.35 * clamp((ground(G) - 60) / 250, 0, 1);
+}
+/** True when the Land autopilot can take over: coming down on solid ground with an engine that can stop the ship. */
+export function canLand(G) {
+  const v = G.v, b = BODIES[G.body];
+  if (G.over || v.landed || b.gas || !G.started) return false;
+  const o = orbitFrom(b.mu, v.x, v.y, v.vx, v.vy, G.t);
+  return o.rp < b.R && v.vx * v.x + v.vy * v.y < 0 && power(G).a > b.g * 1.4;
+}
+/** Works the throttle for the Climb and Land autopilots. */
+function pilot(G) {
+  const v = G.v, b = BODIES[G.body];
+  if (G.hold === 'climb' && G.thr && !v.landed) {
+    const o = orbitFrom(b.mu, v.x, v.y, v.vx, v.vy, G.t);
+    if (o.hyp || o.ra > b.low + max(4000, b.atm * 0.5)) { G.thr = 0; G.hold = 'pro'; say(G, 'High enough. Coast up, then use Round orbit (high) on the map.'); }
+  }
+  if (G.hold !== 'land') return;
+  if (v.landed) { G.thr = 0; G.hold = 'steady'; return; }
+  const r = hypot(v.x, v.y), h = max(0, ground(G) - v.cy + lowEdge(v) * CELL), down = -(v.vx * v.x + v.vy * v.y) / r, V = hypot(v.vx, v.vy), { a } = power(G);
+  if (h < 3000) v.legs = true;
+  if (!a) { G.thr = 0; return; }
+  const best = 0.8 * sqrt(2 * max(0, 0.75 * a - b.g) * h) + 2;
+  G.thr = down < 0.3 && V < 4 ? 0 : V > best ? 1 : h < 30 && V > 2.5 ? min(1, b.g / a) : 0;
+  if (v.touching) G.thr = 0;
 }
 /** Turning force from gyros, engine gimbals and fins, given what is wanted. */
 function steer(G, v, dt, push, q, disturb) {
@@ -223,6 +350,7 @@ function step(G, v, dt) {
   if (rho > 0) {
     const bx = v.vx * c + v.vy * s, by = -v.vx * s + v.vy * c; // speed as the ship feels it
     q = 0.5 * rho * V * V;
+    if (v.panels && q > 5000) { v.panels = false; if (mine) say(G, 'Too windy. Panels folded away.'); }
     const X = v.air[bx > 0 ? 'right' : 'left'], Y = v.air[by > 0 ? 'up' : 'down'], k = 0.5 * rho;
     let dx = -k * X.A * bx * (abs(bx) + 0.25 * abs(by)), dy = -k * Y.A * by * abs(by);
     dx = clamp(dx, -abs(bx) * v.mass / dt / 4, abs(bx) * v.mass / dt / 4);
@@ -243,7 +371,7 @@ function step(G, v, dt) {
     }
     // Heat: the side facing the wind takes it, everything behind stays cool
     const heat = 0.058 * V ** 1.5 * rho ** 0.25, front = abs(by) > abs(bx) ? Y.faces : X.faces;
-    v.glow = clamp((heat - 700) / 1500, 0, 1);
+    v.glow = clamp((heat - 420) / 900, 0, 1);
     v.windX = V ? v.vx / V : 0; v.windY = V ? v.vy / V : 0;
     if (!G.opts.heat) for (const p of v.parts) {
       p.heat += ((front.has(p) ? 290 + heat : 290) - p.heat) * dt / (p.type === 'shield' ? 9 : 6);
@@ -257,24 +385,38 @@ function step(G, v, dt) {
     const pts = [], wet = isWater(b, theta);
     for (const p of v.parts) {
       const P = PARTS[p.type];
-      if (P.leg && p.open > 0.8) pts.push([p, p.flip ? p.x - 2.5 : p.x + 3.5, p.y - 4]);
+      if (P.wheel) pts.push([p, p.x + p.w / 2, p.y, true], [p, p.x, p.y + p.h / 2], [p, p.x + p.w, p.y + p.h / 2]);
+      else if (P.leg && p.open > 0.8) pts.push([p, p.flip ? p.x - 2.5 : p.x + 3.5, p.y - 4]);
       else for (const [i, j] of [[0, 0], [p.w, 0], [0, p.h], [p.w, p.h]]) pts.push([p, p.x + i, p.y + j]);
     }
     const hits = [];
-    for (const [p, i, j] of pts) {
+    for (const [p, i, j, roll] of pts) {
       const [ox, oy] = offset(v, i, j), x = v.x + ox, y = v.y + oy, d = b.R + terrain(b, atan2(y, x)) - hypot(x, y);
-      if (d > 0) hits.push([p, ox, oy, d]);
+      if (d > 0) hits.push([p, ox, oy, d, roll]);
     }
     const nx = v.x / r, ny = v.y / r; // near enough to "up" for something this small
-    for (const [p, ox, oy, d] of hits) {
+    for (const [p, ox, oy, d, roll] of hits) {
       const wx = v.vx - v.av * oy, wy = v.vy + v.av * ox, vn = wx * nx + wy * ny, vt = wx * ny - wy * nx;
       if (-vn > PARTS[p.type].tol * (wet ? 1.7 : 1) && !G.opts.crash) { p.dead = 'crashed'; hard = max(hard, -vn); continue; }
-      const N = max(0, v.mass * (150 * min(d, 1.5) - 15 * vn)) / hits.length, f = clamp(-vt * v.mass * 12 / hits.length, -0.9 * N, 0.9 * N);
+      const N = max(0, v.mass * (150 * min(d, 1.5) - 15 * vn)) / hits.length;
+      let f = clamp(-vt * v.mass * 12 / hits.length, -0.9 * N, 0.9 * N);
+      if (roll) { // a wheel: it drives when told to, and holds still otherwise
+        const go = mine && !G.over ? -G.turn : 0, want = go * (v.charge > 0 || G.opts.fuel ? 14 : 1.5), most = min(0.6 * N, v.mass * 4 / hits.length);
+        f = clamp((want - vt) * v.mass * (go ? 2.5 : 6) / hits.length, -most, most);
+        v.grip = 0.25; v.roll += vt * dt / v.wheels;
+      }
       const gx = nx * N + ny * f, gy = ny * N - nx * f;
       fx += gx; fy += gy; tq += ox * gy - oy * gx; touching++;
     }
   }
-  if (mine) tq += steer(G, v, dt, push, q, tq * (touching ? 0 : 1));
+  if (v.grip > 0) { v.grip -= dt; if (mine) { v.driven += hypot(v.vx, v.vy) * dt; if (G.turn) { v.drove = true; G.started = true; if (!G.opts.fuel) { const was = v.charge; v.charge = max(0, v.charge - dt / max(20, v.cells)); if (was && !v.charge) say(G, 'Battery flat, so it can only crawl. Open solar panels to charge it.'); } } } }
+  if (v.rolls && mine && high < 200 && !(G.turn && !(v.grip > 0)) && has(v, 'command')) { // suspension keeps a rover level, and it lands on its wheels after a jump
+    const tilt = wrap(v.ang - theta + PI / 2);
+    if (abs(tilt) < 1.2 && !Fsum) tq += clamp(-tilt * 14 - v.av * 6, -9, 9) * v.I;
+  }
+  v.loft = touching ? 0 : (v.loft || 0) + dt;
+  if (v.loft > 1.5) v.drove = false;
+  if (mine && !(v.grip > 0)) tq += steer(G, v, dt, push, q, tq * (touching ? 0 : 1));
   const g = b.mu / (r * r * r);
   v.vx += (fx / v.mass - g * v.x) * dt; v.vy += (fy / v.mass - g * v.y) * dt;
   v.x += v.vx * dt; v.y += v.vy * dt;
@@ -283,7 +425,7 @@ function step(G, v, dt) {
   v.touching = touching;
   weigh(v);
 
-  for (const p of v.parts) if (PARTS[p.type].leg) p.open = clamp(p.open + (v.legs ? dt : -dt), 0, 1);
+  foldOut(v, dt);
   const dead = v.parts.filter((p) => p.dead);
   if (dead.length) {
     if (hard) { const up = (v.vx * v.x + v.vy * v.y) / r; if (up < 0) { v.vx -= 0.2 * up * v.x / r; v.vy -= 0.2 * up * v.y / r; } }
@@ -349,7 +491,6 @@ export function stage(G) {
   for (const p of go.light) { p.on = p.used = true; }
   for (const p of go.chutes) p.chute = 1;
   if (go.light.length && !G.thr && go.drop.length === 0 && v.landed) G.thr = 1;
-  v.landed = v.landed && !go.drop.length;
   G.path = null;
   return go;
 }
@@ -359,24 +500,47 @@ function detach(G, secs) {
   const groups = [], left = new Set(gone);
   link(v.parts.filter((p) => gone.has(p)));
   while (left.size) { const g = flood([...left][0]); for (const p of g) left.delete(p); groups.push(g); }
-  const out = groups.map((g) => piece(v, g)), bx = v.cx, c = cos(v.ang), s = sin(v.ang);
+  for (const g of [...groups]) { // a fairing comes away as two halves
+    const s = [...g][0];
+    if (g.size > 1 || !PARTS[s.type].shroud) continue;
+    const halves = [0, 1].map((k) => ({ ...s, type: 'shell', w: s.w / 2, x: s.x + k * s.w / 2, flip: !k }));
+    groups.splice(groups.indexOf(g), 1, ...halves.map((h) => new Set([h])));
+    v.parts = [...v.parts.filter((p) => p !== s), ...halves];
+    for (const h of halves) gone.add(h);
+  }
+  const down = v.landed, below = secs.some((s) => s.below), out = groups.map((g) => piece(v, g)), bx = v.cx, c = cos(v.ang), s = sin(v.ang);
   v.parts = v.parts.filter((p) => !gone.has(p));
   rebuild(v);
   for (const d of out) { // push the pieces clear
-    const side = d.cx - bx, sx = abs(side) > 0.8 ? sign(side) * 4 : 0, sy = sx ? -1 : d.cy < v.cy ? -2 : 2;
+    const side = d.cx - bx, sx = abs(side) > 0.8 || d.parts[0].type === 'shell' ? sign(side) * 4 : 0, sy = sx ? -1 : d.cy < v.cy ? -2 : 2;
     d.vx += sx * c - sy * s; d.vy += sx * s + sy * c;
     if (sx) d.av -= sign(sx) * 0.25;
     d.legs = v.legs;
+    d.name = null; d.thr = 0;
+    if (BODIES[G.body].atm) for (const p of d.parts) if (PARTS[p.type].chute && has(d, 'command')) p.chute ||= 1;
     G.debris.push(d);
   }
-  v.landed = false;
+  G.started = true;
+  v.landed = down && !below;
+  if (!down) return;
+  const room = (d) => (wideOf(v) + wideOf(d)) / 2 + 1.5, rover = out.find((d) => d.wheels && has(d, 'command'));
+  if (rover) { // lowered to the ground beside the lander, ready to drive
+    setDown(G, rover, room(rover));
+    G.debris = G.debris.filter((d) => d !== rover && d.parts[0].type !== 'shell'); // clear the way
+    const c = record(G, rover);
+    G.events.push({ type: 'parked', craft: c });
+    if (takeOver(G, c)) G.events.push({ type: 'switched', text: 'Rover down! Hold the arrow buttons to drive.' });
+  } else if (v.wheels && below) { G.debris = G.debris.filter((d) => d.parts[0].type !== 'shell'); setDown(G, v, max(...out.map(room))); G.events.push({ type: 'switched', text: 'Rover down! Hold the arrow buttons to drive.' }); }
 }
+const wideOf = (v) => (max(...v.parts.map((p) => p.x + p.w)) - min(...v.parts.map((p) => p.x))) * CELL;
 /** Tapping a part in flight: engines switch, chutes open, separators split, legs fold. */
 export function poke(G, p) {
   const P = PARTS[p.type];
   if (P.engine) { if (P.solid && p.on) return `${P.name} can't be stopped`; p.on = !p.on; p.used = true; G.path = null; return `${P.name} ${p.on ? 'on' : 'off'}`; }
   if (P.chute) { if (p.chute) return 'Parachute already out'; p.chute = 1; return 'Parachute ready'; }
   if (P.leg) { G.v.legs = !G.v.legs; return G.v.legs ? 'Legs out' : 'Legs in'; }
+  if (P.fold) { G.v.panels = !G.v.panels; return G.v.panels ? 'Panels out' : 'Panels in'; }
+  if (P.tool) return measure(G, P.tool);
   if (P.sep && p.sec?.parent) { detach(G, [p.sec]); G.path = null; return 'Separated'; }
   return P.name;
 }
@@ -386,7 +550,7 @@ export function pathOf(G) {
   if (!G.path) { const v = G.v; G.path = predict(G.body, v.x, v.y, v.vx, v.vy, G.t, { target: G.target }); G.pathAt = G.t; }
   return G.path;
 }
-const settled = (G) => G.v.landed && (() => { let F = 0; for (const e of firing(G.v, G.thr, G.opts)) F += e.P.thrust * e.k * (e.P.vac - (e.P.vac - e.P.sea) * min(1, density(BODIES[G.body], altitude(G)) / 1.2)) / e.P.vac; return F < G.v.mass * BODIES[G.body].g * 1.01; })();
+const settled = (G) => G.v.landed && !driving(G) && (() => { let F = 0; for (const e of firing(G.v, G.thr, G.opts)) F += e.P.thrust * e.k * (e.P.vac - (e.P.vac - e.P.sea) * min(1, density(BODIES[G.body], altitude(G)) / 1.2)) / e.P.vac; return F < G.v.mass * BODIES[G.body].g * 1.01; })();
 /** True when time can run fast: resting on the ground, or coasting in space. */
 export const canWarp = (G) => !G.over && (settled(G) ? !thrusting(G) : !thrusting(G) && hypot(G.v.x, G.v.y) >= BODIES[G.body].low);
 export function setWarp(G, i) {
@@ -403,15 +567,18 @@ export function advance(G, real) {
     if (left <= 0.02 || !canWarp(G)) { G.warpTo = null; G.warp = 0; } else { let i = 0; while (i < WARPS.length - 1 && WARPS[i + 1] * 0.9 < left) i++; G.warp = i; }
   }
   let left = real * WARPS[G.warp], guard = 0;
-  if (WARPS[G.warp] > PHYSICS_WARP) G.debris = [];
+  const began = G.t;
+  if (WARPS[G.warp] > PHYSICS_WARP) settleDebris(G), G.debris = [];
   while (left > 1e-9 && guard++ < 400) {
+    pilot(G);
     const v = G.v, b = BODIES[G.body];
     if (v.parts.length && settled(G)) {
       const dt = min(left, thrusting(G) ? 0.05 : Infinity, G.warpTo === null ? Infinity : max(0.001, G.warpTo - G.t));
       for (const { p, P, k, from, fuel } of firing(v, G.thr, G.opts)) if (!G.opts.fuel) { const use = min(fuel, P.thrust * k / P.vac / G0 * dt); for (const q of from) q.fuel = max(0, q.fuel - use * q.fuel / fuel); }
       v.vx = v.vy = v.av = 0; v.glow = 0;
-      for (const p of v.parts) { p.heat = 290; if (PARTS[p.type].leg) p.open = clamp(p.open + (v.legs ? dt : -dt), 0, 1); }
-      if (v.parts.some((p) => PARTS[p.type].leg && p.open > 0 && p.open < 1)) v.landed = false;
+      for (const p of v.parts) p.heat = 290;
+      foldOut(v, dt);
+      if (unfolding(v)) v.landed = false;
       G.t += dt; left -= dt;
       stepDebris(G, min(dt, 0.1));
       continue;
@@ -424,15 +591,17 @@ export function advance(G, real) {
       const dt = max(0, t - G.t);
       [v.x, v.y, v.vx, v.vy] = at(leg.o, t);
       if (WARPS[G.warp] <= PHYSICS_WARP) { v.av += steer(G, v, dt, [], 0, 0) / v.I * dt; v.ang += v.av * dt; } else { v.av = 0; const goal = aim(G); if (goal !== null) v.ang = goal; }
-      for (const p of v.parts) { p.heat += (290 - p.heat) * min(1, dt / 12); if (PARTS[p.type].leg) p.open = clamp(p.open + (v.legs ? dt : -dt), 0, 1); }
+      for (const p of v.parts) p.heat += (290 - p.heat) * min(1, dt / 12);
+      foldOut(v, dt);
       v.glow = 0; v.touching = 0;
       G.t = t; left -= dt;
       stepDebris(G, dt);
       if (t >= leg.t1) {
         if (leg.event === 'exit' || leg.event === 'enter') {
+          settleDebris(G); G.debris = [];
           const q = bodyAt(BODIES[leg.event === 'exit' ? leg.id : leg.next], t), k = leg.event === 'exit' ? 1 : -1;
           v.x += k * q[0]; v.y += k * q[1]; v.vx += k * q[2]; v.vy += k * q[3];
-          G.body = leg.next; G.debris = []; G.events.push({ type: 'enter', id: leg.next });
+          G.body = leg.next; G.events.push({ type: 'enter', id: leg.next });
           if (G.warpTo === null || G.warpTo - t < 1) { G.warp = min(G.warp, 4); left = min(left, 1); }
         } else if (leg.event === 'low') { v.x -= v.x / hypot(v.x, v.y) * 0.5; v.y -= v.y / hypot(v.x, v.y) * 0.5; if (G.warp > 2 || G.warpTo !== null) { G.warp = 0; G.warpTo = null; left = 0; } }
         G.path = null;
@@ -446,8 +615,9 @@ export function advance(G, real) {
     G.t += dt; left -= dt;
     stepDebris(G, dt);
     G.path = G.path && G.t - G.pathAt < 0.25 * WARPS[G.warp] && hypot(v.x, v.y) < b.low ? G.path : (thrusting(G) && G.t - G.pathAt < 0.25 * WARPS[G.warp]) ? G.path : null;
-    if (v.still > 0.7 && v.parts.length && !G.over) { v.landed = true; v.vx = v.vy = v.av = 0; G.events.push({ type: 'landed', id: G.body, wet: isWater(b, atan2(v.y, v.x)) }); }
+    if (v.still > 0.7 && v.parts.length && !G.over) { v.landed = true; v.vx = v.vy = v.av = 0; if (!v.drove) G.events.push({ type: 'landed', id: G.body, wet: isWater(b, atan2(v.y, v.x)) }); }
   }
+  if (G.v.cells) G.v.charge = clamp(G.v.charge + making(G) * (G.t - began) / G.v.cells, 0, 1);
   milestones(G);
 }
 function stepDebris(G, dt) {
@@ -456,7 +626,9 @@ function stepDebris(G, dt) {
     d.age += dt;
     if (d.still < 0.7) { for (let k = dt; k > 1e-6; k -= 0.02) if (d.parts.length) step(G, d, min(k, 0.02)); }
   }
-  G.debris = G.debris.filter((d) => d.parts.length && d.age < 180 && hypot(d.x - G.v.x, d.y - G.v.y) < 30000).slice(-14);
+  const far = (d) => hypot(d.x - G.v.x, d.y - G.v.y) > 30000, ships = G.debris.filter((d) => d.parts.length && has(d, 'command'));
+  settleDebris(G, ships.filter((d) => far(d) || d.still >= 0.7 || (d.age > 4 && steady(G, d))));
+  G.debris = [...G.debris.filter((d) => d.parts.length && !has(d, 'command') && d.age < 180 && !far(d)).slice(-14), ...G.debris.filter((d) => d.parts.length && has(d, 'command'))];
 }
 export function autoBurn(G) {
   const n = G.node;
@@ -490,6 +662,10 @@ export const GOALS = [
   ['saturn', 'Ring view', 'Reach Saturn'],
   ['titan', 'Orange sky', 'Land on Titan'],
   ['edge', 'Edge of the map', 'Reach Neptune'],
+  ['sat', 'Eye in the sky', 'Leave a working satellite around Earth'],
+  ['relay', 'Far-off friend', 'Leave a working satellite around another world'],
+  ['net', 'Full network', 'Have three working satellites around Earth'],
+  ['drive', 'Out for a drive', 'Drive a rover 500 m on another world'],
 ];
 function milestones(G) {
   if (G.over || !G.v.parts.length) return;
@@ -502,6 +678,7 @@ function milestones(G) {
     if (on && been.marsland) done('marsback');
   }
   if (id === 'Sun') done('deep');
+  if (G.v.driven > 500 && id !== 'Earth') done('drive');
   const visit = { Moon: 'moon', Jupiter: 'jupiter', Saturn: 'saturn', Neptune: 'edge' }[id], land = { Moon: 'moonland', Mars: 'marsland', Venus: 'venus', Mercury: 'mercury', Europa: 'europa', Titan: 'titan' }[id];
   if (visit) done(visit);
   if (on && land) done(land);
