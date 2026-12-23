@@ -145,6 +145,21 @@ export function nextStage(secs, lit = (p) => p.used) {
   return chutes.length ? { drop: [], light: [], chutes } : null;
 }
 
+/** Every stage still to come, in order. */
+export function stagePlan(secs) {
+  const was = secs.map((s) => s.gone), lit = new Set(), out = [];
+  for (let i = 0; i < 40; i++) {
+    const go = nextStage(secs, (p) => p.used || lit.has(p));
+    if (!go) break;
+    out.push(go);
+    if (go.chutes.length) break;
+    for (const s of go.drop) s.gone = true;
+    for (const p of go.light) lit.add(p);
+  }
+  secs.forEach((s, i) => { s.gone = was[i]; });
+  return out;
+}
+
 /** Runs through every stage on paper: total speed change, lift-off push, and what each stage does. */
 export function report(design) {
   const all = design.map((p) => ({ ...p, fuel: maxFuel(p) })), root = rootOf(all);

@@ -80,6 +80,20 @@ h1 { margin: 0 0 10px; font-size: clamp(52px, 17vw, 84px); line-height: .9; lett
 .step b { min-width: 46px; text-align: center; }
 .step button { width: 44px; padding: 0; font-size: 20px; }
 
+/* Stage list, next stage at the bottom like the rocket itself */
+.stagelist { position: absolute; right: var(--r); display: flex; flex-direction: column-reverse; gap: 5px; width: 62px; overflow-y: auto; scrollbar-width: none; }
+.stage { position: relative; flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 1px; width: 100%; min-height: 37px; padding: 1px 2px 1px 11px; border-radius: 10px; }
+.stage:disabled { opacity: .8; }
+.stage.next { min-height: 46px; background: var(--hot); color: #1c0d02; border-color: transparent; }
+.stage[aria-pressed="true"] { background: #7cf0b1; color: #10261a; }
+.stage.next .pic b { text-shadow: none; }
+.stage i { position: absolute; left: 5px; top: 3px; font: 700 13px/1 system-ui, sans-serif; }
+.pic { position: relative; display: block; width: 22px; height: 32px; }
+.pic canvas { width: 22px; height: 22px; margin-top: 4px; filter: brightness(1.35); display: block; }
+.pic b { position: absolute; right: 0; bottom: -3px; text-shadow: 0 0 3px rgba(0, 0, 0, .8); font-size: 11px; line-height: 1.2; }
+#b-stages { top: calc(var(--t) + 226px); max-height: calc(var(--floor, 60vh) - var(--t) - 226px); }
+#f-stages { bottom: calc(var(--b) + 108px + clamp(110px, 24vh, 200px)); max-height: calc(100dvh - var(--t) - var(--b) - 216px - clamp(110px, 24vh, 200px)); }
+
 /* Flight */
 #f-warp { display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
 #f-warp button { border: 0; background: none; min-width: 44px; padding: 0; }
@@ -105,7 +119,7 @@ h1 { margin: 0 0 10px; font-size: clamp(52px, 17vw, 84px); line-height: .9; lett
 #f-hold { position: absolute; left: var(--l); bottom: calc(var(--b) + 76px); display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 110px); }
 #f-hold button { padding: 0 8px; font-size: 13px; }
 #f-extra { position: absolute; left: var(--l); bottom: calc(var(--b) + 176px); }
-#f-tip { position: absolute; top: calc(var(--t) + 104px); left: var(--l); right: var(--r); display: flex; align-items: center; max-width: 460px; margin: 0 auto; padding: 4px 4px 4px 14px; border-radius: 14px; background: #ffe27a; color: #2b2103; font-size: 15px; font-weight: 500; }
+#f-tip { position: absolute; top: calc(var(--t) + 104px); left: var(--l); right: calc(var(--r) + 70px); display: flex; align-items: center; max-width: 460px; margin: 0 auto; padding: 4px 4px 4px 14px; border-radius: 14px; background: #ffe27a; color: #2b2103; font-size: 15px; font-weight: 500; }
 #f-tip button { margin-left: auto; color: inherit; }
 #f-plan { position: absolute; bottom: calc(var(--b) + 76px); left: var(--l); right: calc(var(--r) + 84px); display: grid; gap: 6px; }
 #f-plan .row { display: flex; gap: 6px; }
@@ -177,7 +191,10 @@ dialog small { display: block; color: var(--soft); font-size: 14px; font-weight:
   #f-read div { display: flex; gap: 8px; align-items: baseline; }
   #f-read dt { width: 42px; text-align: left; }
   #f-tip, #f-plan { top: calc(var(--t) + 56px); left: auto; right: calc(var(--r) + 84px); width: min(380px, 44vw); margin: 0; }
-  #f-tip { width: min(260px, 32vw); }
+  #f-tip { right: calc(var(--r) + 156px); width: min(230px, 27vw); }
+  #f-stages { right: calc(var(--r) + 84px); bottom: var(--b); max-height: calc(100dvh - var(--t) - var(--b) - 58px); }
+  .mapping #f-stages { display: none; }
+  #b-stages { right: calc(var(--r) + 56px); top: calc(var(--t) + 56px); max-height: calc(var(--floor, 60vh) - var(--t) - 56px); }
   #f-plan { max-height: calc(100dvh - 86px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto; }
   #f-stage { left: calc(var(--l) + 160px); }
   .mapping #f-stage { left: var(--l); }

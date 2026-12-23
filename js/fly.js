@@ -2,7 +2,8 @@
 import { $, make, toast, sheet, fit, gestures, repeat, dist, clock } from './ui.js';
 import { load, save } from './store.js';
 import { BODIES, terrain } from './bodies.js';
-import { PARTS, nextStage } from './parts.js';
+import { PARTS, nextStage, stagePlan } from './parts.js';
+import { listStages } from './stages.js';
 import * as S from './sim.js';
 import { planTransfer, planFix, planCircle } from './plan.js';
 import { drawFlight, drawMap } from './draw.js';
@@ -222,6 +223,7 @@ function hud() {
   if (holdButtons.key !== `${G.hold}${!!G.node}`) holdButtons();
   const has = (k) => v.parts.some((p) => PARTS[p.type][k]), x = `${has('leg')}${v.legs}`;
   if (hud.legs !== x) { hud.legs = x; $('f-extra').replaceChildren(...(has('leg') ? [make('button', { 'aria-pressed': v.legs, onclick: () => { G.v.legs = !G.v.legs; } }, v.legs ? 'Legs in' : 'Legs out')] : [])); }
+  listStages($('f-stages'), G.over ? [] : stagePlan(v.secs), doStage, { only: true });
   coach();
   if (mapOn) {
     panel();

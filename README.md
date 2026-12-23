@@ -25,6 +25,7 @@ There is no build step: GitHub Pages serves these files as they are.
 | `js/orbit.js`, `js/plan.js` | Orbits and the burn planner |
 | `js/art.js` | How parts, flames and smoke look |
 | `js/draw.js` | The flight view and the map |
+| `js/stages.js` | The stage list on the right |
 | `js/build.js`, `js/fly.js`, `js/app.js` | The yard, flight and menu screens |
 
 A new file must also be added to `SHELL` in `sw.js`, or it will be missing offline. Run `node tests/missions.mjs` after changing physics or parts.

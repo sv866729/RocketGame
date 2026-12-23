@@ -1,13 +1,14 @@
 // The yard: drag parts from the shelf, snap them together, launch.
 import { $, make, toast, sheet, fit, gestures } from './ui.js';
 import { load, save } from './store.js';
-import { PARTS, CATS, CELL, overlap, joined, link, flood, rootOf, report, dryMass, maxFuel, sleeve, widthBelow } from './parts.js';
+import { PARTS, CATS, CELL, overlap, joined, link, flood, rootOf, report, dryMass, maxFuel, sleeve, widthBelow, sections, stagePlan } from './parts.js';
+import { listStages } from './stages.js';
 import { drawPart, drawSleeve } from './art.js';
 import { clunk } from './sound.js';
 
 const canvas = $('yard'), LIMIT = 60; // cells either side of the middle
 let design = load('draft', null) || { name: 'New rocket', parts: [] };
-let cam = { x: 0, y: 0, zoom: 14 }, sel = null, mirror = true, cat = 'command', drag = null, past = [], sizes = {}, open = false, W = 0, H = 0, stats = null;
+let cam = { x: 0, y: 0, zoom: 14 }, sel = null, mirror = true, cat = 'command', drag = null, past = [], sizes = {}, open = false, W = 0, H = 0, stats = null, marked = null; // marked: the stage picked in the list, to show its parts
 let launch = () => {};
 
 const copy = (parts) => parts.map(({ links, sec, ...p }) => ({ ...p }));
@@ -23,6 +24,7 @@ export function setDesign(d) {
 function remember() { past.push(JSON.stringify(copy(design.parts))); if (past.length > 80) past.shift(); }
 function changed(draw = true) {
   link(design.parts);
+  marked = null;
   stats = report(copy(design.parts));
   save('draft', current());
   if (draw) refresh();
@@ -198,6 +200,14 @@ function refresh() {
     make('span', {}, make('b', {}, Math.round(stats.dv).toLocaleString('en')), ' m/s'),
   ]));
   inspect();
+  stages();
+}
+/** The stage list. Tapping one outlines its parts on the rocket. */
+function stages() {
+  const root = rootOf(design.parts), plan = root ? stagePlan(sections([...flood(root)], root)) : [];
+  listStages($('b-stages'), plan, (s, i) => { marked = marked?.i === i ? null : { i, parts: new Set([...s.drop.flatMap((d) => [...d.seps]), ...s.light, ...s.chutes]) }; sel = null; refresh(); }, { chosen: marked?.i ?? -1 });
+  const foot = $('inspect').hidden ? $('palette') : $('inspect');
+  $('b-stages').style.setProperty('--floor', `${Math.round(wide() && $('inspect').hidden ? canvas.clientHeight - 10 : foot.getBoundingClientRect().top - 8)}px`);
 }
 function details() {
   const go = (dv) => (dv > 5400 ? 'Enough for a Moon landing and the trip home.' : dv > 3300 ? 'Enough to fly around the Moon.' : dv > 2500 ? 'Enough to reach orbit.' : 'Enough for a hop. Orbit takes about 2,500 m/s.');
@@ -267,7 +277,7 @@ gestures(canvas, {
   down: (s) => { grabbed = pick(s); return !!grabbed; },
   move: (s, e, moved) => { if (!drag && moved > 6 && grabbed) hold([grabbed, ...hanging(grabbed).filter((p) => p !== grabbed)], s, false); if (drag) moveHeld(s); },
   up: (s) => { if (drag) drop(!s); grabbed = null; },
-  tap: (s) => { sel = pick(s) || null; refresh(); },
+  tap: (s) => { sel = pick(s) || null; marked = null; refresh(); },
   pan: (dx, dy) => { cam.x += dx; cam.y += dy; },
   zoom: (k, x, y) => { const z = Math.max(2.5, Math.min(60, cam.zoom * k)); k = z / cam.zoom; cam.x = x - W / 2 - (x - W / 2 - cam.x) * k; cam.y = y - H / 2 - (y - H / 2 - cam.y) * k; cam.zoom = z; },
 });
@@ -297,6 +307,7 @@ function draw() {
   const shown = drag ? [...design.parts.filter((p) => !out?.has(p)), ...drag.show, ...(drag.twin || [])] : design.parts;
   for (const p of shown) { const s = sleeve(p, shown); if (s) { g.globalAlpha = s.solid ? 1 : 0.6; drawSleeve(g, p, s); g.globalAlpha = 1; } }
   if (sel && !drag && design.parts.includes(sel)) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2.5 / z; for (const p of [sel, ...twins([sel])]) g.strokeRect(p.x - 0.12, p.y - 0.12, p.w + 0.24, p.h + 0.24); }
+  if (marked && !drag) { g.strokeStyle = '#7cf0b1'; g.lineWidth = 3 / z; for (const p of marked.parts) g.strokeRect(p.x - 0.15, p.y - 0.15, p.w + 0.3, p.h + 0.3); }
   if (drag) {
     g.globalAlpha = drag.over ? 0.35 : 0.9;
     for (const p of [...drag.show, ...(drag.twin || [])]) { drawPart(g, p); if (!drag.over) { g.strokeStyle = drag.ok ? '#7cf0b1' : '#ff5a4a'; g.lineWidth = 2 / z; g.strokeRect(p.x, p.y, p.w, p.h); } }
@@ -305,7 +316,7 @@ function draw() {
   g.restore();
 }
 function undo() { if (!past.length) return; design.parts = JSON.parse(past.pop()); sel = null; changed(); }
-export function openYard() { open = true; shelf(); changed(); frame(); requestAnimationFrame(draw); }
+export function openYard() { open = true; W = canvas.clientWidth; H = canvas.clientHeight; shelf(); changed(); frame(); requestAnimationFrame(draw); }
 export function closeYard() { open = false; if (drag) drop(true); }
 export function setup(onLaunch, onHome) {
   launch = onLaunch;
@@ -316,7 +327,7 @@ export function setup(onLaunch, onHome) {
     if (stats.loose) toast(`${stats.loose} loose part${stats.loose > 1 ? 's' : ''} left behind`);
     launch(current());
   };
-  addEventListener('resize', () => { if (open) setTimeout(frame, 60); });
+  addEventListener('resize', () => { if (open) setTimeout(() => { frame(); stages(); }, 60); });
   addEventListener('keydown', (e) => {
     if (!open || $('sheet').open || e.target.tagName === 'INPUT') return;
     if ((e.key === 'z' && (e.ctrlKey || e.metaKey)) || e.key === 'u') { e.preventDefault(); undo(); }

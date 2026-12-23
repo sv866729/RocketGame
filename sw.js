@@ -3,7 +3,7 @@
 const CACHE = 'orbit-yard';
 const SHELL = [ // every file the app needs; one wrong name here turns offline off
   './', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/store.js', 'js/install.js', 'js/ui.js', 'js/bodies.js', 'js/orbit.js', 'js/parts.js', 'js/sim.js', 'js/plan.js', 'js/designs.js', 'js/draw.js', 'js/art.js', 'js/sound.js', 'js/build.js', 'js/fly.js',
+  'js/app.js', 'js/store.js', 'js/install.js', 'js/ui.js', 'js/bodies.js', 'js/orbit.js', 'js/parts.js', 'js/sim.js', 'js/plan.js', 'js/designs.js', 'js/draw.js', 'js/art.js', 'js/stages.js', 'js/sound.js', 'js/build.js', 'js/fly.js',
   'icons/icon-180.png', 'icons/icon-192.png',
 ];
 const PATIENCE = 2500; // ms to wait on a weak signal before using the saved copy
