@@ -68,6 +68,20 @@ export function joined(a, b) {
   }
   return null;
 }
+/** Width to match when putting something under a part: an engine counts as wide as the tank it hangs from. */
+export function widthBelow(q, parts) {
+  if (!PARTS[q.type].engine || PARTS[q.type].solid) return q.w;
+  const above = parts.find((r) => r !== q && r.y === q.y + q.h && joined(q, r) === 'above');
+  return above ? Math.max(q.w, above.w) : q.w;
+}
+/** The metal sleeve that closes the gap between a separator and what sits on it. It drops with the separator. */
+export function sleeve(p, parts) {
+  if (!PARTS[p.type].sep || PARTS[p.type].radial) return null;
+  const q = parts.find((r) => r.y === p.y + p.h && joined(p, r) === 'above');
+  if (!q || !((PARTS[q.type].engine && !PARTS[q.type].solid) || q.type === 'shield')) return null;
+  const tw = widthBelow(q, parts), w = Math.max(p.w, tw), mid = q.x + q.w / 2;
+  return { type: 'sleeve', x: mid - w / 2 - p.x, y: p.h, w, h: q.type === 'shield' ? 0.62 : q.h, bw: p.w, tw, solid: q.type === 'shield' };
+}
 /** Fills p.links for every part. */
 export function link(parts) {
   for (const p of parts) p.links = [];

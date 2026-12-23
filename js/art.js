@@ -1,6 +1,6 @@
 // The look of every part, flame and puff of smoke. Parts are painted once in detail, then reused as pictures.
 import { hash } from './bodies.js';
-import { PARTS } from './parts.js';
+import { PARTS, sleeve } from './parts.js';
 
 const { min, max, sin, cos, ceil, hypot, PI } = Math, TAU = PI * 2;
 const box = (g, x, y, w, h, fill) => { g.fillStyle = fill; g.fillRect(x, y, w, h); };
@@ -146,12 +146,21 @@ const ART = {
     box(g, 0, h * 0.58, w, h * 0.42, '#6f757d'); rivets(g, 0, h * 0.8, w); seam(g, 0, h * 0.6, w);
   },
 };
+ART.sleeve = (g, { w, h, bw, tw }) => {
+  const a = (w - bw) / 2, b = (w - tw) / 2, side = [[a, 0], [w - a, 0], [w - b, h], [b, h]];
+  poly(g, side, '#c6c7c5'); g.save(); g.beginPath(); side.forEach(([x, y]) => g.lineTo(x, y)); g.clip();
+  const n = max(8, w * 4);
+  for (let i = 1; i < n; i++) { const c = -cos(PI * i / n) / 2; line(g, [[w / 2 + c * bw, 0], [w / 2 + c * tw, h]], 'rgba(25,29,36,.4)', 0.05); line(g, [[w / 2 + c * bw + 0.05, 0], [w / 2 + c * tw + 0.05, h]], 'rgba(255,255,255,.35)', 0.03); }
+  if (h > 1) { wear(g, w, h, 37); box(g, 0, 0, w, 0.2, '#80868e'); seam(g, 0, 0.2, w); rivets(g, a, 0.1, w - 2 * a); seam(g, 0, h * 0.5, w); }
+  box(g, 0, h - 0.16, w, 0.16, '#80868e'); rivets(g, b, h - 0.08, w - 2 * b);
+  g.restore();
+};
 ART.srb2 = ART.srb;
 
 /* ---- Painting once, reusing after ---- */
 const pictures = new Map(), PAD = 0.3, FLAT = { fin: 0.35, leg: 0, strut: 0.5, sidesep: 0.4, sidechute: 0.6 };
 function picture(p, res, tint = '') {
-  const key = `${p.type}|${p.w}|${p.h}|${p.tw ?? ''}|${res}|${tint}`;
+  const key = `${p.type}|${p.w}|${p.h}|${p.tw ?? ''}|${p.bw ?? ''}|${res}|${tint}`;
   let c = pictures.get(key);
   if (c) return c;
   if (pictures.size > 160) pictures.clear();
@@ -188,6 +197,11 @@ export function drawPart(g, p) {
   }
   g.restore();
 }
+
+/** Draws a sleeve on its separator. */
+export function drawSleeve(g, p, s) { if (s) drawPart(g, { ...s, x: p.x + s.x, y: p.y + s.y, heat: p.heat, char: p.char }); }
+/** A whole rocket, for menus. */
+export function drawRocket(g, parts) { for (const p of parts) drawPart(g, p); for (const p of parts) drawSleeve(g, p, sleeve(p, parts)); }
 
 /** Exhaust. Thick air squeezes it into a bright column with shock diamonds; in space it spreads wide and faint. */
 export function flame(g, p, power, thin, time) {

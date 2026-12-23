@@ -6,7 +6,7 @@ import { STARTERS } from './designs.js';
 import { report } from './parts.js';
 import { GOALS } from './sim.js';
 import { drawStars } from './draw.js';
-import { drawPart, flame } from './art.js';
+import { drawRocket, flame } from './art.js';
 import { wake, setSound } from './sound.js';
 import * as yard from './build.js';
 import * as fly from './fly.js';
@@ -51,7 +51,7 @@ function paint() {
   const k = Math.min(wide ? 15 : 7.5, H / 60);
   g.scale(k, -k); g.translate(0, -16);
   flame(g, STARTERS[1].parts.find((p) => p.type === 'blaze'), 1, 0.25, 0);
-  STARTERS[1].parts.forEach((p) => drawPart(g, p));
+  drawRocket(g, STARTERS[1].parts);
   g.restore();
 }
 addEventListener('resize', paint);
@@ -62,7 +62,7 @@ function rockets() {
     const art = make('canvas', { width: 120, height: 160 }), s = report(r.parts), g = art.getContext('2d');
     if (r.parts.length) {
       const x0 = Math.min(...r.parts.map((p) => p.x)), x1 = Math.max(...r.parts.map((p) => p.x + p.w)), y0 = Math.min(...r.parts.map((p) => p.y)), y1 = Math.max(...r.parts.map((p) => p.y + p.h)), k = Math.min(110 / (x1 - x0), 150 / (y1 - y0), 14);
-      g.translate(60 - (x0 + x1) / 2 * k, 80 + (y0 + y1) / 2 * k); g.scale(k, -k); r.parts.forEach((p) => drawPart(g, p));
+      g.translate(60 - (x0 + x1) / 2 * k, 80 + (y0 + y1) / 2 * k); g.scale(k, -k); drawRocket(g, r.parts);
     }
     return make('div', { class: 'rocket' }, make('button', { class: 'open', onclick: () => { close(); yard.setDesign(r); show('build'); } }, art, make('span', {}, make('strong', {}, r.name), make('small', {}, r.note || `${(s.mass / 1000).toFixed(1)} t · ${Math.round(s.dv).toLocaleString('en')} m/s`))),
       own ? make('button', { class: 'plain bad', 'aria-label': `Delete ${r.name}`, onclick: (e) => { const b = e.currentTarget; if (b.dataset.sure) { save('rockets', yard.rockets().filter((q) => q.name !== r.name)); rockets(); } else { b.dataset.sure = 1; b.textContent = 'Sure?'; } } }, 'Delete') : null);

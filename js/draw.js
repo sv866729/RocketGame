@@ -2,7 +2,7 @@
 import { BODIES, bodyAt, terrain, isWater, density, hash } from './bodies.js';
 import { PARTS, CELL } from './parts.js';
 import { atAnomaly, anomalyAt, at, predict } from './orbit.js';
-import { drawPart, flame } from './art.js';
+import { drawPart, drawSleeve, flame } from './art.js';
 import { pathOf, nodeState } from './sim.js';
 import { afterBurn } from './plan.js';
 
@@ -28,6 +28,7 @@ export function drawShip(g, v, { thr = 0, thin = 0, time = 0, up = 0, wind = 0 }
     if (p.heat > 600) p.char = max(p.char || 0, min(0.55, (p.heat - 600) / 1500)); // scorching stays
     drawPart(g, p);
   }
+  for (const p of v.parts) drawSleeve(g, p, p.sleeve);
   g.restore();
   for (const p of v.parts) if (p.chute === 2) canopy(g, v, p, up, wind, time);
 }

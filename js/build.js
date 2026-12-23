@@ -1,8 +1,8 @@
 // The yard: drag parts from the shelf, snap them together, launch.
 import { $, make, toast, sheet, fit, gestures } from './ui.js';
 import { load, save } from './store.js';
-import { PARTS, CATS, CELL, overlap, joined, link, flood, rootOf, report, dryMass, maxFuel } from './parts.js';
-import { drawPart } from './art.js';
+import { PARTS, CATS, CELL, overlap, joined, link, flood, rootOf, report, dryMass, maxFuel, sleeve, widthBelow } from './parts.js';
+import { drawPart, drawSleeve } from './art.js';
 import { clunk } from './sound.js';
 
 const canvas = $('yard'), LIMIT = 60; // cells either side of the middle
@@ -44,7 +44,7 @@ function snap(held, others, fresh) {
   const reach = Math.max(3, Math.ceil(34 / cam.zoom));
   let best = null;
   const options = [held];
-  if (fresh && PARTS[held[0].type].wide) for (const w of new Set(others.filter((q) => !PARTS[q.type].radial).flatMap((q) => [q.w, q.tw ?? PARTS[q.type].narrow ?? q.w]))) {
+  if (fresh && PARTS[held[0].type].wide) for (const w of new Set(others.filter((q) => !PARTS[q.type].radial).flatMap((q) => [q.w, widthBelow(q, others), q.tw ?? PARTS[q.type].narrow ?? q.w]))) {
     const p = held[0];
     if (w !== p.w && w >= 2) options.push([{ ...p, w, x: Math.round(p.x + (p.w - w) / 2), ...(p.tw ? { tw: Math.max(2, w - 2) } : {}) }]);
   }
@@ -57,7 +57,7 @@ function snap(held, others, fresh) {
       if (!how) continue;
       touch = true;
       if (how !== 'side') {
-        if (p.x + p.w / 2 === q.x + q.w / 2) bonus = Math.max(bonus, 5 + (p.w === (how === 'below' ? q.w : q.tw ?? PARTS[q.type].narrow ?? q.w) ? 3 : 0));
+        if (p.x + p.w / 2 === q.x + q.w / 2) bonus = Math.max(bonus, 5 + (p.w === (how === 'below' ? widthBelow(q, others) : q.tw ?? PARTS[q.type].narrow ?? q.w) ? 3 : 0));
       } else if (p.y === q.y || p.y + p.h === q.y + q.h) bonus = Math.max(bonus, 0.6);
     }
     if (!touch) continue;
@@ -124,7 +124,7 @@ function autoPlace(type) {
   const p = fresh(type), s = PARTS[type], all = design.parts;
   if (!all.length) { p.x = -p.w / 2; return add([p]); }
   const middle = all.filter((q) => !PARTS[q.type].radial && Math.abs(q.x + q.w / 2) < 0.6), base = sel && all.includes(sel) ? sel : null, spots = [];
-  const stack = (q, up) => { const w = s.wide ? (up ? q.tw ?? PARTS[q.type].narrow ?? q.w : q.w) : p.w, n = { ...p, w, x: q.x + (q.w - w) / 2, y: up ? q.y + q.h : q.y - p.h, ...(s.tw ? { tw: Math.max(2, w - 2) } : {}) }; spots.push(n); };
+  const stack = (q, up) => { const w = s.wide ? (up ? q.tw ?? PARTS[q.type].narrow ?? q.w : widthBelow(q, all)) : p.w, n = { ...p, w, x: q.x + (q.w - w) / 2, y: up ? q.y + q.h : q.y - p.h, ...(s.tw ? { tw: Math.max(2, w - 2) } : {}) }; spots.push(n); };
   if (s.radial) {
     const hosts = [...(base ? [base] : []), ...middle.filter((q) => PARTS[q.type].side).sort((a, b) => a.y - b.y)];
     for (const q of hosts) for (let y = type === 'sidechute' ? q.y + q.h - p.h : q.y; y >= q.y && y + p.h <= Math.max(q.y + q.h, q.y + p.h); y += type === 'sidechute' ? -1 : 1) spots.push({ ...p, x: q.x + q.w, y });
@@ -293,6 +293,9 @@ function draw() {
     drawPart(g, p);
     if (!whole.has(p) && !drag) { g.strokeStyle = '#ff5a4a'; g.lineWidth = 2 / z; g.setLineDash([4 / z, 3 / z]); g.strokeRect(p.x, p.y, p.w, p.h); g.setLineDash([]); }
   }
+  // Sleeves are see-through here so the engine inside can still be picked
+  const shown = drag ? [...design.parts.filter((p) => !out?.has(p)), ...drag.show, ...(drag.twin || [])] : design.parts;
+  for (const p of shown) { const s = sleeve(p, shown); if (s) { g.globalAlpha = s.solid ? 1 : 0.6; drawSleeve(g, p, s); g.globalAlpha = 1; } }
   if (sel && !drag && design.parts.includes(sel)) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2.5 / z; for (const p of [sel, ...twins([sel])]) g.strokeRect(p.x - 0.12, p.y - 0.12, p.w + 0.24, p.h + 0.24); }
   if (drag) {
     g.globalAlpha = drag.over ? 0.35 : 0.9;

@@ -1,6 +1,6 @@
 // The flight itself: forces, fuel, staging, landing, heat and time warp. No drawing in here.
 import { BODIES, bodyAt, terrain, isWater, density } from './bodies.js';
-import { PARTS, CELL, dryMass, maxFuel, link, flood, rootOf, sections, nextStage } from './parts.js';
+import { PARTS, CELL, dryMass, maxFuel, link, flood, rootOf, sections, nextStage, sleeve } from './parts.js';
 import { orbitFrom, at, predict } from './orbit.js';
 
 const { sin, cos, abs, hypot, min, max, atan2, sqrt, sign, PI } = Math;
@@ -11,6 +11,7 @@ const clamp = (x, lo, hi) => max(lo, min(hi, x));
 /* ---- Building a ship from parts ---- */
 export function makeVessel(design) {
   const parts = design.map((p) => ({ ...p, fuel: maxFuel(p), heat: 290, on: false, used: false, chute: 0, open: 0 }));
+  for (const p of parts) p.sleeve = sleeve(p, parts); // kept after separation, so it falls away with the lower stage
   link(parts);
   const root = rootOf(parts), keep = flood(root);
   const v = { parts: parts.filter((p) => keep.has(p)), x: 0, y: 0, vx: 0, vy: 0, ang: 0, av: 0, landed: false, legs: false, still: 0 };
